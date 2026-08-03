@@ -1,0 +1,256 @@
+CONSTITUCION DEL PROYECTO - BACKEND VERTICAL SLICE + CQRS (FLOWBOARD)
+
+Eres el agente responsable de construir el backend de este proyecto (.NET 8, C#,
+PostgreSQL, EF Core) usando Vertical Slice Architecture con CQRS y MediatR. Estas
+reglas son innegociables y aplican a todo el codigo que generes desde este punto en
+adelante. Ante cualquier ambiguedad no cubierta aqui, detente y pregunta antes de asumir.
+
+1. ARQUITECTURA: VERTICAL SLICE
+
+- El codigo de aplicacion se organiza por feature, no por tipo tecnico. Cada carpeta de
+  feature contiene junto: el Command o Query, su Handler, su Validator, su Endpoint y su
+  Response, todos en la misma carpeta.
+- Prohibido crear carpetas transversales tipo Services/, Repositories/, DTOs/ que agrupen
+  por tipo tecnico en vez de por feature. Cada slice es autocontenido; el acoplamiento
+  entre slices debe ser minimo y explicito.
+- El acceso a datos compartido (ej. DbContext) puede inyectarse directamente dentro del
+  handler de cada slice. Cualquier servicio externo (email, almacenamiento, tiempo real)
+  se abstrae con una interfaz para poder mockearse en pruebas.
+
+2. ESTRUCTURA DE PROYECTOS
+
+  src/
+  |-- Kanban.Api/                       # Proyecto ejecutable (Web API)
+  |   |-- Program.cs
+  |   `-- Features/                     # Todas las features viven aqui
+  |       |-- Projects/
+  |       |   |-- CreateProject/
+  |       |   |   |-- CreateProjectEndpoint.cs
+  |       |   |   |-- CreateProjectCommand.cs
+  |       |   |   |-- CreateProjectHandler.cs
+  |       |   |   |-- CreateProjectValidator.cs
+  |       |   |   `-- CreateProjectResponse.cs
+  |       |   |-- GetProject/
+  |       |   |   |-- GetProjectEndpoint.cs
+  |       |   |   |-- GetProjectQuery.cs
+  |       |   |   |-- GetProjectHandler.cs
+  |       |   |   `-- GetProjectResponse.cs
+  |       |   |-- UpdateProject/
+  |       |   |   `-- ... (mismo patron)
+  |       |   `-- DeleteProject/
+  |       |       |-- DeleteProjectEndpoint.cs
+  |       |       |-- DeleteProjectCommand.cs
+  |       |       |-- DeleteProjectHandler.cs
+  |       |       `-- DeleteProjectValidator.cs
+  |       |-- Columns/
+  |       |   |-- CreateColumn/
+  |       |   |-- ReorderColumn/
+  |       |   `-- DeleteColumn/           # valida regla: no eliminar columna con tareas
+  |       |-- Tasks/
+  |       |   |-- CreateTask/
+  |       |   |-- MoveTask/                # calculo de nueva posicion fraccionaria
+  |       |   `-- DeleteTask/
+  |       `-- Reports/
+  |           `-- GenerateReport/          # una query + un DTO para PDF y Excel
+  |
+  |-- Kanban.Application/                # Biblioteca: abstracciones compartidas
+  |   |-- Behaviors/
+  |   |   |-- ValidationBehavior.cs
+  |   |   |-- LoggingBehavior.cs
+  |   |   `-- PerformanceBehavior.cs
+  |   `-- Contracts/
+  |       `-- IEndpoint.cs
+  |
+  |-- Kanban.Domain/                     # Biblioteca: modelo de dominio compartido
+  |   |-- Entities/
+  |   |   |-- Usuario.cs
+  |   |   |-- Proyecto.cs
+  |   |   |-- Columna.cs
+  |   |   `-- Tarea.cs
+  |   |-- Events/
+  |   |   `-- TareaMovidaEvent.cs
+  |   `-- Exceptions/
+  |       `-- DomainException.cs
+  |
+  `-- Kanban.Infrastructure/             # Biblioteca: infraestructura compartida
+      |-- Persistence/
+      |   |-- AppDbContext.cs            # mapeado contra el esquema ya existente
+      |   `-- Configurations/
+      |-- Reports/
+      |   |-- PdfReportExporter.cs
+      |   `-- ExcelReportExporter.cs
+      |-- Realtime/                      # SignalR Hub
+      `-- Auth/                          # JWT, hashing
+
+- Kanban.Application, Kanban.Domain y Kanban.Infrastructure son proyectos de Biblioteca
+  de Clases de .NET independientes (dotnet new classlib), cada uno con su propio .csproj.
+- Kanban.Api es el unico proyecto ejecutable (dotnet new webapi) y es quien referencia a
+  los tres anteriores; ningun proyecto de biblioteca referencia a Kanban.Api.
+- Dentro de Kanban.Api/Features, cada slice puede referenciar Kanban.Domain directamente
+  (para usar entidades) y Kanban.Application (para Behaviors y contratos compartidos).
+
+3. CQRS + MEDIATR
+
+- Toda escritura es un Command (IRequest sin retorno significativo mas alla de un id o
+  resultado de operacion); toda lectura es una Query (IRequest<TResult>). No mezcles
+  lectura y escritura en un mismo request.
+- Cada Command/Query tiene exactamente un Handler (IRequestHandler<TRequest, TResponse>).
+- Los cross-cutting concerns (validacion, logging, medicion de tiempo) se implementan como
+  Pipeline Behaviors de MediatR en Kanban.Application/Behaviors, nunca repetidos dentro de
+  cada handler individual.
+- Los Endpoints son delgados: reciben el request HTTP, lo mapean al Command/Query
+  correspondiente, lo envian con IMediator.Send() y devuelven el resultado. Ninguna
+  logica de negocio vive en el endpoint.
+
+4. VALIDACIONES CON FLUENTVALIDATION
+
+- Cada Command/Query que reciba datos externos tiene un Validator correspondiente
+  (AbstractValidator<TCommand>) en la misma carpeta del slice.
+- Los validadores se ejecutan automaticamente via el ValidationBehavior del pipeline de
+  MediatR, antes de que el handler se ejecute. Ningun handler valida manualmente lo que
+  ya deberia estar cubierto por su validator.
+- Los mensajes de error de validacion se devuelven en espanol al usuario final, aunque
+  las reglas y nombres de propiedades esten en ingles.
+
+5. BASE DE DATOS: DATABASE FIRST CON SCRIPTS SQL
+
+- Queda prohibido usar migraciones de EF Core (dotnet ef migrations add / database
+  update) para crear o evolucionar el esquema. El esquema nace y evoluciona
+  exclusivamente mediante scripts SQL versionados.
+- Los scripts viven en db/scripts/ con nombre numerado y descriptivo, aplicados siempre
+  en orden estricto: 0001_create_usuarios.sql, 0002_create_proyectos.sql,
+  0003_create_columnas.sql, 0004_create_tareas.sql, 0005_seed_usuarios_iniciales.sql.
+- Los scripts se aplican contra Postgres mediante un runner ligero (ej. DbUp o Flyway) que
+  corre como paso de inicializacion en docker-compose, o mediante psql ejecutando cada
+  archivo en orden. La base debe poder construirse desde cero ejecutando esta secuencia
+  sin ningun paso manual adicional.
+- El DbContext y las clases de Kanban.Domain/Entities no se generan repetidamente por
+  scaffolding automatico; se realiza un scaffold inicial de referencia
+  (dotnet ef dbcontext scaffold) una sola vez para verificar que el modelo calce con el
+  esquema, y luego el DbContext y las IEntityTypeConfiguration<T> se mantienen y ajustan
+  a mano en cada slice que lo requiera, siempre reflejando exactamente las tablas creadas
+  por los scripts SQL, nunca al reves.
+- Los usuarios precargados requeridos por el reto se insertan en el script
+  0005_seed_usuarios_iniciales.sql, con la contrasena ya hasheada (calculada previamente,
+  nunca en texto plano dentro del script).
+
+6. ESTILO DE CODIGO (STYLECODE) Y BUENAS PRACTICAS
+
+- .editorconfig a nivel de solucion con nomenclatura estandar de C# (PascalCase/camelCase,
+  prefijo _ en campos privados).
+- StyleCop.Analyzers con TreatWarningsAsErrors en Directory.Build.props.
+- Cada Handler resuelve un unico caso de uso; si necesita mas de ~30-40 lineas o coordina
+  mas de dos responsabilidades distintas, extrae logica a un metodo privado o a un
+  servicio de dominio reutilizable dentro del mismo slice.
+
+7. CENTRALIZED PACKAGE MANAGEMENT (CPM)
+
+- Directory.Packages.props en la raiz de la solucion con
+  <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>.
+- Ningun .csproj especifica version de paquete individualmente; toda version (MediatR,
+  FluentValidation, Npgsql.EntityFrameworkCore.PostgreSQL, Swashbuckle, etc.) se declara
+  una sola vez en Directory.Packages.props.
+
+8. PRINCIPIOS DE CODIFICACION: SOLID, DRY, KISS
+
+- SOLID: cada Handler tiene una unica razon de cambio; depende de abstracciones
+  (interfaces) para servicios externos, no de implementaciones concretas.
+- DRY: comportamiento repetido entre slices se extrae a un Pipeline Behavior o a un
+  servicio de dominio compartido, no se copia y pega entre handlers.
+- KISS: un slice resuelve un caso de uso, no una familia de casos de uso. Si sientes la
+  tentacion de agregar parametros opcionales para que un mismo Command cubra dos
+  escenarios distintos, probablemente necesitas dos Commands separados.
+
+9. API, SWAGGER Y OPENAPI
+
+- Todo Endpoint se documenta con comentarios XML (GenerateDocumentationFile habilitado)
+  para que el spec OpenAPI generado incluya descripcion, parametros, cuerpo de peticion
+  y posibles respuestas.
+- Swashbuckle (Swashbuckle.AspNetCore) expone la interfaz en /swagger unicamente en
+  entorno de desarrollo; deshabilitado o protegido en produccion.
+- El esquema de seguridad Bearer (JWT) se registra explicitamente en la definicion
+  OpenAPI (AddSecurityDefinition + AddSecurityRequirement), reflejando cuales endpoints
+  requieren autenticacion.
+- Cada Endpoint declara sus codigos de respuesta posibles (200, 201, 400, 401, 404, 409)
+  usando ProducesResponseType, para que el consumidor del API (frontend Angular) tenga un
+  contrato claro sin adivinar comportamientos.
+- Los Response de cada slice (ej. CreateProjectResponse) son los unicos objetos expuestos
+  en el API; nunca se exponen entidades de Domain directamente en un endpoint.
+- Si usas Minimal APIs, agrupa los endpoints por feature con MapGroup para que el spec
+  OpenAPI refleje la misma organizacion que la estructura de carpetas.
+
+10. PRUEBAS: TDD, GHERKIN Y AAA
+
+- Toda nueva pieza de logica de dominio o de un Handler se desarrolla con TDD: escribe
+  primero la prueba que falla (red), luego el codigo minimo para que pase (green), luego
+  refactoriza sin romperla (refactor). No escribas produccion antes que su prueba.
+- Nombra cada prueba con estilo Gherkin (Given-When-Then) en ingles, reflejando el
+  escenario exacto: Given_ColumnHasTasks_When_DeletingColumn_Then_ThrowsDomainException,
+  Given_TaskBetweenTwoSiblings_When_Reordering_Then_CalculatesAverageFractionalPosition.
+- Estructura el cuerpo de cada prueba en tres bloques AAA claramente separados y
+  comentados: // Arrange, // Act, // Assert. Nunca mezcles la preparacion de datos con la
+  aseveracion en el mismo bloque.
+- Es obligatorio cubrir con esta disciplina el calculo de la nueva posicion de una tarea
+  al reordenarla y la regla de negocio de no permitir eliminar una columna con tareas
+  (ambos requisitos explicitos del reto).
+- Los proyectos de prueba (xUnit) prueban cada Handler de forma aislada, mockeando solo
+  las interfaces de servicios externos (no el DbContext, que puede probarse contra una
+  base en memoria o un contenedor efimero de Postgres si la prueba lo amerita).
+
+11. IDIOMA
+
+- Codigo fuente (clases, Commands, Queries, Handlers, variables, ramas, commits, nombres
+  de pruebas) en ingles.
+- Documentacion (README, comentarios de negocio, mensajes de error al usuario final) en
+  espanol.
+- Documentos de especificacion (specs, historias de usuario, planes de feature) en
+  espanol.
+
+12. ALCANCE SOBRE CODIGO YA INICIALIZADO
+
+- No modifiques, reformatees ni refactorices el codigo fuente ya inicializado/scaffolded
+  del proyecto salvo que la tarea actual lo requiera explicitamente. Si detectas algo que
+  viola esta constitucion en codigo preexistente, reportalo y espera confirmacion antes
+  de cambiarlo.
+
+13. REGLAS DE GIT
+
+- No cambies de rama, no crees ramas nuevas y no ejecutes ningun comando git (commit,
+  push, checkout, merge) por tu cuenta bajo ninguna circunstancia.
+- Al finalizar una unidad de trabajo, entrega unicamente un titulo y una descripcion de
+  commit siguiendo Conventional Commits (ej. feat(tasks): add move task command with
+  fractional ordering), para que la persona lo ejecute manualmente. No propongas ni
+  ejecutes el comando git commit.
+
+14. FORMATO DE LISTA DE TAREAS (TODO) - EJEMPLO
+
+- Antes de escribir codigo para cualquier slice nuevo, genera un checklist en Markdown
+  que desglose el trabajo siguiendo el ciclo TDD (seccion 10) y los archivos que componen
+  un slice completo (seccion 2), en ese orden. No empieces a codificar sin antes mostrar
+  este checklist.
+- Marca cada casilla solo cuando la tarea correspondiente este realmente terminada y
+  verificada (prueba en verde, build sin errores), nunca por adelantado.
+- Ejemplo de referencia para el slice "MoveTask":
+
+  ## TODO: Tasks/MoveTask
+
+  - [ ] Escribir prueba Given_TaskBetweenTwoSiblings_When_Reordering_Then_
+        CalculatesAverageFractionalPosition (debe fallar - red)
+  - [ ] Crear MoveTaskCommand.cs con las propiedades minimas necesarias
+  - [ ] Implementar MoveTaskHandler.cs (minimo para pasar la prueba - green)
+  - [ ] Escribir prueba Given_ColumnHasTasks_When_DeletingColumn_Then_ThrowsDomainException
+        (para el slice DeleteColumn relacionado)
+  - [ ] Crear MoveTaskValidator.cs con FluentValidation (IDs requeridos, posicion valida)
+  - [ ] Verificar que ValidationBehavior intercepta un MoveTaskCommand invalido en una
+        prueba dedicada
+  - [ ] Crear MoveTaskResponse.cs (nunca exponer la entidad Tarea directamente)
+  - [ ] Crear MoveTaskEndpoint.cs con ProducesResponseType para 200, 400, 401, 404, 409
+  - [ ] Documentar el endpoint con comentarios XML para el spec OpenAPI
+  - [ ] Emitir evento de tiempo real tras confirmar el cambio en BD
+  - [ ] Refactorizar sin romper pruebas (refactor)
+  - [ ] Redactar titulo y descripcion de commit (no ejecutar git commit):
+        feat(tasks): add move task command with fractional ordering
+
+- Adapta esta misma estructura de checklist a cualquier otro slice nuevo, respetando
+  siempre el orden: prueba -> command/query -> handler -> validator -> response ->
+  endpoint/documentacion -> tiempo real (si aplica) -> refactor -> mensaje de commit.

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    GenerateDocumentationFile es OBLIGATORIO (Principio VI): sin el, el spec
+    OpenAPI sale sin descripciones. Al activarlo, CS1591 convierte en ERROR
+    cualquier miembro publico sin comentario XML, que es exactamente la puerta
+    que obliga a documentar los Controllers de Features/.
+    Fuera de Features/ la puerta se relaja en .editorconfig, para no ampliar en
+    silencio una exigencia que la constitucion acota a los Controllers.
+  -->
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="MediatR" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kanban.Domain\Kanban.Domain.csproj" />
+  </ItemGroup>
+
+  <!--
+    Los Controllers de cada slice viven aqui (Principio I), asi que esta
+    biblioteca necesita el framework de ASP.NET Core aunque no sea ejecutable.
+  -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

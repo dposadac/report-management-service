@@ -1,0 +1,91 @@
+HU-000-BACKEND-VERTICAL-SLICE: LINEA BASE TECNICA DEL BACKEND FLOWBOARD (VERTICAL SLICE)
+
+Genera el primer spec del backend siguiendo estrictamente las reglas ya definidas en la
+constitucion vertical slice (constitution-vertical-slice): arquitectura por feature,
+estructura de proyectos, CQRS + MediatR, FluentValidation, base de datos Database First
+con scripts SQL, CPM, SOLID/DRY/KISS, API/Swagger/OpenAPI, CORS, SignalR, pruebas
+TDD/Gherkin/AAA, idioma y reglas de git. Si el spec que produces contradice alguna regla
+de esa constitucion, detente y senala el conflicto en vez de resolverlo por tu cuenta.
+
+HISTORIA DE USUARIO
+
+Como equipo de desarrollo del proyecto Flowboard, quiero establecer la linea base tecnica
+del backend en Vertical Slice y su infraestructura de soporte, siguiendo al pie de la
+letra la constitucion, para contar con una Api ejecutable y verificable sobre la cual
+construir las historias de usuario funcionales del tablero kanban.
+
+ALCANCE DE ESTA HU (solo andamiaje, sin logica de negocio)
+
+Esta HU NO implementa proyectos, columnas ni tareas como features completas. Su unico
+objetivo es dejar levantado y verificable el esqueleto tecnico del backend, incluyendo
+un unico slice de referencia (autenticacion) que sirva de plantilla para las features
+funcionales posteriores. Las features del tablero (crear proyecto, columnas
+configurables, tareas, tiempo real, reportes) son HUs posteriores e independientes.
+
+CRITERIOS DE ACEPTACION
+
+Backend
+- [ ] Solucion .NET 8 creada con la estructura exacta de la constitucion vertical slice:
+      Kanban.Features, Kanban.Application, Kanban.Domain y Kanban.Infrastructure como
+      bibliotecas de clases independientes, y Kanban.Api como unico proyecto ejecutable
+      SIN Controllers ni logica propia.
+- [ ] Kanban.Api registra explicitamente el ensamblado de Kanban.Features como
+      Application Part (AddControllers().AddApplicationPart(...)) para que sus
+      Controllers sean descubiertos correctamente; verificado con una peticion real, no
+      solo revisando el codigo.
+- [ ] Directory.Packages.props configurado con Centralized Package Management activo;
+      ningun .csproj especifica version de paquete individualmente (incluye MediatR,
+      FluentValidation, Npgsql, Swashbuckle).
+- [ ] .editorconfig y StyleCop.Analyzers configurados en Directory.Build.props con
+      TreatWarningsAsErrors habilitado; el build falla si se viola el estilo.
+- [ ] Pipeline Behaviors de MediatR (ValidationBehavior, LoggingBehavior,
+      PerformanceBehavior) creados en Kanban.Application/Behaviors y registrados en el
+      pipeline antes que cualquier Handler.
+- [ ] Un slice de referencia completo implementado end-to-end para autenticacion
+      (Kanban.Features/Auth/Login/: LoginCommand, LoginHandler, LoginValidator,
+      LoginResponse, LoginController), sirviendo como plantilla exacta para las features
+      futuras del tablero.
+- [ ] Base de datos creada exclusivamente via scripts SQL numerados en db/scripts/
+      (0001_create_usuarios.sql, ... incluyendo el script semilla con los dos usuarios
+      precargados y contrasena hasheada), aplicados por un runner (DbUp/Flyway) o psql en
+      orden estricto. Nada de dotnet ef migrations add/update.
+- [ ] DbContext y su IEntityTypeConfiguration<T> para Usuario mapeados a mano contra el
+      esquema creado por los scripts (scaffold usado solo como referencia inicial, no
+      regenerado automaticamente despues).
+- [ ] CORS configurado en Kanban.Api segun la regla de la constitucion (permisivo para
+      agilizar la evaluacion, documentando la salida para produccion).
+- [ ] BoardHub (Kanban.Infrastructure/Realtime) creado y mapeado en Program.cs,
+      autenticado con JWT. Aun no emite eventos de negocio (se activara en las HUs
+      funcionales del tablero).
+- [ ] Swagger/OpenAPI expuesto en /swagger en entorno de desarrollo, con el esquema de
+      seguridad Bearer (JWT) ya declarado, reflejando el LoginController y cualquier otro
+      Controller de Kanban.Features ya presente.
+- [ ] Al menos una prueba xUnit para LoginHandler en formato Gherkin + AAA, mockeando
+      solo las dependencias externas (no el DbContext si se prueba contra base en
+      memoria/efimera), que confirme que el pipeline de pruebas esta operativo.
+
+Infraestructura (parte backend)
+- [ ] docker-compose.yml levantando la base de datos Postgres (incluyendo el paso de
+      aplicar los scripts SQL de db/scripts/ al iniciar) y el servicio de backend Api,
+      con variables de entorno explicitas para ambos.
+- [ ] .env.example con todas las variables necesarias del backend (cadena de conexion,
+      secreto JWT, pepper, puertos), con valores por defecto que permitan ejecutar el
+      servicio sin configuracion adicional.
+- [ ] .gitignore ya definido aplicado y verificado para la parte backend (bin/obj, .env
+      real, secretos, sin nada versionado indebidamente).
+- [ ] Con docker compose up, el evaluador puede levantar Postgres (con scripts ya
+      aplicados) + backend y autenticarse via el LoginController con uno de los dos
+      usuarios precargados, verificable desde Swagger o un cliente HTTP simple, sin
+      depender del frontend.
+
+ENTREGABLE ESPERADO DE ESTE PROMPT
+
+1. El spec funcional en espanol, detallando como se cumple cada criterio de aceptacion
+   anterior.
+2. El checklist TODO de esta HU (formato de la ultima seccion de la constitucion vertical
+   slice), antes de escribir cualquier codigo.
+3. Al finalizar cada hito del checklist, el titulo y descripcion de commit sugeridos
+   (Conventional Commits), sin ejecutar ningun comando git (regla de la constitucion).
+
+Si algun criterio de aceptacion no puede verificarse por una restriccion tecnica real,
+documentalo explicitamente en el spec en vez de omitirlo u obviarlo.

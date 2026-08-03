@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="BCrypt.Net-Next" />
+    <PackageReference Include="dbup-postgresql" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kanban.Application\Kanban.Application.csproj" />
+    <ProjectReference Include="..\Kanban.Domain\Kanban.Domain.csproj" />
+  </ItemGroup>
+
+  <!--
+    Los scripts SQL viajan EMBEBIDOS en el ensamblado (research.md R-09) para que
+    el contenedor de la Api sea autosuficiente y no dependa de montar db/ como
+    volumen. DbUp los ordena alfabeticamente por nombre de recurso, y el prefijo
+    numerico de cuatro digitos garantiza el orden estricto del Principio IV.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\db\scripts\*.sql" LinkBase="Persistence\Scripts" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>
