@@ -42,9 +42,6 @@ builder.Services.AddScoped<IKanbanDbContext>(provider => provider.GetRequiredSer
 // Npgsql connection pooling for better performance and resource management (T013).
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
-// Register connection string for dependency injection in handlers
-builder.Services.AddSingleton(connectionString);
-
 builder.Services.AddSingleton<DatabaseMigrator>();
 
 // ---------------------------------------------------------------------------
@@ -52,6 +49,7 @@ builder.Services.AddSingleton<DatabaseMigrator>();
 // ---------------------------------------------------------------------------
 builder.Services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
 builder.Services.AddSingleton<ITokenGenerator, JwtTokenGenerator>();
+builder.Services.AddSingleton<IConnectionProvider>(new PostgresConnectionProvider(connectionString));
 
 // Report exporters (Strategy pattern for report generation - T012).
 // These are implemented in Kanban.Infrastructure.Reports and injected as IEnumerable<IReportExporter>.

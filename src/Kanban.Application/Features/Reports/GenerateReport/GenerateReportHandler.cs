@@ -13,7 +13,7 @@ namespace Kanban.Application.Features.Reports.GenerateReport;
 /// </summary>
 public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, GenerateReportResponse>
 {
-    private readonly string _connectionString;
+    private readonly IConnectionProvider _connectionProvider;
     private readonly IEnumerable<IReportExporter> _exporters;
     private readonly IIdempotencyService _idempotencyService;
     private readonly ILogger<GenerateReportHandler> _logger;
@@ -21,13 +21,13 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
     /// <summary>
     /// Initializes a new instance of the GenerateReportHandler class.
     /// </summary>
-    /// <param name="connectionString">Database connection string for Npgsql access.</param>
+    /// <param name="connectionProvider">Provider for database connection string.</param>
     /// <param name="exporters">Collection of report exporters implementing Strategy pattern.</param>
     /// <param name="idempotencyService">Service for 24-hour request deduplication.</param>
     /// <param name="logger">Logger instance for handler operations.</param>
-    public GenerateReportHandler(string connectionString, IEnumerable<IReportExporter> exporters, IIdempotencyService idempotencyService, ILogger<GenerateReportHandler> logger)
+    public GenerateReportHandler(IConnectionProvider connectionProvider, IEnumerable<IReportExporter> exporters, IIdempotencyService idempotencyService, ILogger<GenerateReportHandler> logger)
     {
-        _connectionString = connectionString;
+        _connectionProvider = connectionProvider;
         _exporters = exporters;
         _idempotencyService = idempotencyService;
         _logger = logger;
@@ -109,7 +109,8 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
     {
         // Open connection without wrapping in .NET transaction
         // (stored procedure manages its own COMMIT/ROLLBACK)
-        using var connection = new NpgsqlConnection(_connectionString);
+        var connectionString = _connectionProvider.GetConnectionString();
+        using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
 
         using var command = new NpgsqlCommand("sp_generar_reporte", connection)
@@ -120,8 +121,8 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
 
         // Add parameters
         command.Parameters.AddWithValue("p_proyecto_id", projectId);
-        command.Parameters.AddWithValue("p_tipo_reporte", 0); // Type is determined by handler request, not procedure
-        command.Parameters.AddWithValue("p_usuario_id", DBNull.Value); // TODO: Get from current user context
+        command.Parameters.AddWithValue("p_tipo_reporte", 0);
+        command.Parameters.AddWithValue("p_usuario_id", DBNull.Value);
 
         var cursorParam = command.Parameters.Add("p_cursor", NpgsqlTypes.NpgsqlDbType.Refcursor);
         cursorParam.Direction = System.Data.ParameterDirection.Output;
