@@ -1,13 +1,17 @@
 using System.Reflection;
+using System.Text;
 using FluentValidation;
 using Kanban.Api;
 using Kanban.Application.Behaviors;
 using Kanban.Application.Contracts;
 using Kanban.Application.Features.Reports.GenerateReport;
+using Kanban.Infrastructure.Auth;
 using Kanban.Infrastructure.Persistence;
 using Kanban.Infrastructure.Reports;
 using MediatR;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +19,9 @@ var builder = WebApplication.CreateBuilder(args);
 // ---------------------------------------------------------------------------
 // Configuracion tipada. Los valores sensibles llegan por variable de entorno.
 // ---------------------------------------------------------------------------
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.Configure<PasswordHashingOptions>(
+    builder.Configuration.GetSection(PasswordHashingOptions.SectionName));
 builder.Services.Configure<PerformanceOptions>(
     builder.Configuration.GetSection(PerformanceOptions.SectionName));
 
@@ -40,6 +47,8 @@ builder.Services.AddSingleton<DatabaseMigrator>();
 // ---------------------------------------------------------------------------
 // Servicios externos del slice, siempre tras interfaz para poder mockearlos.
 // ---------------------------------------------------------------------------
+builder.Services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
+builder.Services.AddSingleton<ITokenGenerator, JwtTokenGenerator>();
 
 // Report exporters (Strategy pattern for report generation - T012).
 // These are implemented in Kanban.Infrastructure.Reports and injected as IEnumerable<IReportExporter>.
@@ -91,6 +100,38 @@ builder.Services.AddCors(options => options.AddPolicy(
     policy => policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader()));
 
 // ---------------------------------------------------------------------------
+// Autenticacion JWT para validar Bearer tokens en endpoints [Authorize].
+// ---------------------------------------------------------------------------
+var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
+var jwtSecret = jwtSection["Secret"] ?? string.Empty;
+
+if (Encoding.UTF8.GetByteCount(jwtSecret) < JwtOptions.MinimumSecretBytes)
+{
+    throw new InvalidOperationException(
+        $"El secreto JWT es demasiado corto (minimo {JwtOptions.MinimumSecretBytes} bytes). " +
+        "Definalo con Jwt__Secret. La Api no arranca con una clave debil.");
+}
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = jwtSection["Issuer"],
+            ValidAudience = jwtSection["Audience"],
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+// ---------------------------------------------------------------------------
 // OpenAPI. Solo se registra el generador; la exposicion de /swagger queda
 // restringida a desarrollo mas abajo (Principio VI).
 // ---------------------------------------------------------------------------
@@ -101,7 +142,32 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "Flowboard Backend API",
         Version = "v1",
-        Description = "API para generacion de reportes en PDF y Excel de proyectos Flowboard."
+        Description = "API para generacion de reportes en PDF y Excel de proyectos Flowboard. " +
+                      "Requiere autenticacion JWT Bearer en el header Authorization."
+    });
+
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Token JWT emitido por autenticacion. Proporcione el token sin el prefijo 'Bearer '."
+    });
+
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference
+                {
+                    Type = ReferenceType.SecurityScheme,
+                    Id = "Bearer"
+                }
+            },
+            Array.Empty<string>()
+        }
     });
 
     // Swashbuckle busca por defecto el XML del ensamblado DE ENTRADA (Kanban.Api), pero todos los
@@ -136,6 +202,9 @@ if (app.Environment.IsDevelopment())
     app.UseSwagger();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "Flowboard v1"));
 }
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapControllers();
 

@@ -1,5 +1,6 @@
 using Kanban.Application.Contracts;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,9 +9,11 @@ namespace Kanban.Application.Features.Reports.GenerateReport;
 /// <summary>
 /// Endpoint for generating project reports in PDF or Excel format.
 /// Thin layer: maps HTTP request to command, delegates to handler via MediatR.
+/// Requires valid JWT Bearer token in Authorization header.
 /// </summary>
 [ApiController]
 [Route("api/reports")]
+[Authorize]
 public class GenerateReportEndpoint : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -26,19 +29,22 @@ public class GenerateReportEndpoint : ControllerBase
 
     /// <summary>
     /// Generates and returns a project report in PDF or Excel format.
-    /// Requires Idempotency-Key header for request deduplication (24-hour TTL).
+    /// Requires valid JWT Bearer token in Authorization header.
+    /// Supports request deduplication with Idempotency-Key header (24-hour TTL).
     /// </summary>
     /// <param name="command">Report generation request containing projectId and reportType.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// 200 OK with binary file content (PDF or Excel).
     /// 400 Bad Request if validation fails.
+    /// 401 Unauthorized if Bearer token is missing or invalid.
     /// 404 Not Found if project does not exist.
     /// 409 Conflict if Idempotency-Key was used with different request data.
     /// </returns>
     [HttpPost]
     [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> GenerateReport(
