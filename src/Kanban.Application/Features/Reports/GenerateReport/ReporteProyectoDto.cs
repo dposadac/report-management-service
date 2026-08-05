@@ -1,4 +1,4 @@
-namespace Kanban.Api.Features.Reports.GenerateReport;
+namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Data transfer object containing project report data fetched from the stored procedure.

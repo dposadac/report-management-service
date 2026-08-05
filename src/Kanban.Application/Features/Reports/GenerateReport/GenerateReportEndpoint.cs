@@ -1,9 +1,9 @@
 using Kanban.Application.Contracts;
 using MediatR;
-using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
-namespace Kanban.Api.Features.Reports.GenerateReport;
+namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Endpoint for generating project reports in PDF or Excel format.
@@ -11,7 +11,6 @@ namespace Kanban.Api.Features.Reports.GenerateReport;
 /// </summary>
 [ApiController]
 [Route("api/reports")]
-[Authorize]
 public class GenerateReportEndpoint : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -19,6 +18,7 @@ public class GenerateReportEndpoint : ControllerBase
     /// <summary>
     /// Initializes a new instance of the GenerateReportEndpoint class.
     /// </summary>
+    /// <param name="mediator">MediatR mediator for sending commands to handlers.</param>
     public GenerateReportEndpoint(IMediator mediator)
     {
         _mediator = mediator;
@@ -33,14 +33,12 @@ public class GenerateReportEndpoint : ControllerBase
     /// <returns>
     /// 200 OK with binary file content (PDF or Excel).
     /// 400 Bad Request if validation fails.
-    /// 401 Unauthorized if not authenticated.
     /// 404 Not Found if project does not exist.
     /// 409 Conflict if Idempotency-Key was used with different request data.
     /// </returns>
     [HttpPost]
     [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> GenerateReport(

@@ -1,6 +1,6 @@
 using FluentValidation;
 
-namespace Kanban.Api.Features.Reports.GenerateReport;
+namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Validator for GenerateReportCommand using FluentValidation (Principle III).

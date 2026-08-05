@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Kanban.Application.Contracts;
 using MediatR;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
-namespace Kanban.Api.Features.Reports.GenerateReport;
+namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Handler for GenerateReportCommand using CQRS pattern (Principle II).
@@ -20,6 +22,10 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
     /// <summary>
     /// Initializes a new instance of the GenerateReportHandler class.
     /// </summary>
+    /// <param name="configuration">Application configuration for database connection string.</param>
+    /// <param name="exporters">Collection of report exporters implementing Strategy pattern.</param>
+    /// <param name="idempotencyService">Service for 24-hour request deduplication.</param>
+    /// <param name="logger">Logger instance for handler operations.</param>
     public GenerateReportHandler(IConfiguration configuration, IEnumerable<IReportExporter> exporters, IIdempotencyService idempotencyService, ILogger<GenerateReportHandler> logger)
     {
         _connectionString = configuration.GetConnectionString("Postgres")

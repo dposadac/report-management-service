@@ -1,6 +1,6 @@
 using MediatR;
 
-namespace Kanban.Api.Features.Reports.GenerateReport;
+namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Command to generate a project report in PDF or Excel format.

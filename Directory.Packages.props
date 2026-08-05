@@ -20,7 +20,13 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="8.0.11" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="8.0.11" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
+    <PackageVersion Include="Npgsql" Version="8.0.3" />
     <PackageVersion Include="dbup-postgresql" Version="5.0.40" />
+  </ItemGroup>
+
+  <ItemGroup Label="Reportes">
+    <PackageVersion Include="QuestPDF" Version="2024.12.2" />
+    <PackageVersion Include="ClosedXML" Version="0.103.1" />
   </ItemGroup>
 
   <ItemGroup Label="Api y seguridad">

@@ -1,4 +1,4 @@
-namespace Kanban.Api.Features.Reports.GenerateReport;
+namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Response from GenerateReportCommand containing the generated file bytes and metadata.

@@ -17,7 +17,7 @@ adelante. Ante cualquier ambiguedad no cubierta aqui, detente y pregunta antes d
   handler de cada slice. Cualquier servicio externo (email, almacenamiento, tiempo real)
   se abstrae con una interfaz para poder mockearse en pruebas.
 
-2. ESTRUCTURA DE PROYECTOS
+2. ESTRUCTURA DE PROYECTOS (LINEA BASE DEL PROYECTO)
 
   src/
   |-- Kanban.Api/                       # Proyecto ejecutable (Web API)
@@ -80,7 +80,6 @@ adelante. Ante cualquier ambiguedad no cubierta aqui, detente y pregunta antes d
       |   |-- PdfReportExporter.cs
       |   `-- ExcelReportExporter.cs
       |-- Realtime/                      # SignalR Hub
-      `-- Auth/                          # JWT, hashing
 
 - Kanban.Application, Kanban.Domain y Kanban.Infrastructure son proyectos de Biblioteca
   de Clases de .NET independientes (dotnet new classlib), cada uno con su propio .csproj.
@@ -168,7 +167,7 @@ adelante. Ante cualquier ambiguedad no cubierta aqui, detente y pregunta antes d
   y posibles respuestas.
 - Swashbuckle (Swashbuckle.AspNetCore) expone la interfaz en /swagger unicamente en
   entorno de desarrollo; deshabilitado o protegido en produccion.
-- El esquema de seguridad Bearer (JWT) se registra explicitamente en la definicion
+- El esquema de seguridad Bearer (JWT) se registra explicitamente en la definicion (Inyectar el Beaer token JWT en los endpoints del API)
   OpenAPI (AddSecurityDefinition + AddSecurityRequirement), reflejando cuales endpoints
   requieren autenticacion.
 - Cada Endpoint declara sus codigos de respuesta posibles (200, 201, 400, 401, 404, 409)

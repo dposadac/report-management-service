@@ -1,4 +1,4 @@
-namespace Kanban.Api.Features.Reports.GenerateReport;
+namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Data transfer object representing a task within a project report.
