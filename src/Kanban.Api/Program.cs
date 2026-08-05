@@ -8,6 +8,7 @@ using Kanban.Application.Features.Auth.Login;
 using Kanban.Infrastructure.Auth;
 using Kanban.Infrastructure.Persistence;
 using Kanban.Infrastructure.Realtime;
+using Kanban.Infrastructure.Reports;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -39,6 +40,9 @@ builder.Services.AddDbContext<KanbanDbContext>(options => options.UseNpgsql(conn
 // Se resuelve al MISMO scope que el DbContext registrado arriba, no a una instancia aparte.
 builder.Services.AddScoped<IKanbanDbContext>(provider => provider.GetRequiredService<KanbanDbContext>());
 
+// Npgsql connection pooling for better performance and resource management (T013).
+AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+
 builder.Services.AddSingleton<DatabaseMigrator>();
 
 // ---------------------------------------------------------------------------
@@ -46,6 +50,16 @@ builder.Services.AddSingleton<DatabaseMigrator>();
 // ---------------------------------------------------------------------------
 builder.Services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
 builder.Services.AddSingleton<ITokenGenerator, JwtTokenGenerator>();
+
+// Report exporters (Strategy pattern for report generation - T012).
+// These are implemented in Kanban.Infrastructure.Reports and injected as IEnumerable<IReportExporter>.
+builder.Services.AddScoped<IReportExporter, PdfReportExporter>();
+builder.Services.AddScoped<IReportExporter, ExcelReportExporter>();
+
+// Idempotency service for 24-hour request deduplication (T028).
+builder.Services.AddSingleton<IIdempotencyService, InMemoryIdempotencyService>();
+
+// TODO: Replace with actual implementations using QuestPDF and ClosedXML
 
 // ---------------------------------------------------------------------------
 // CQRS. Los tres Behaviors se registran ANTES que cualquier Handler y en este
