@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Kanban.Application.Contracts;
 using MediatR;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -22,14 +21,13 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
     /// <summary>
     /// Initializes a new instance of the GenerateReportHandler class.
     /// </summary>
-    /// <param name="configuration">Application configuration for database connection string.</param>
+    /// <param name="connectionString">Database connection string for Npgsql access.</param>
     /// <param name="exporters">Collection of report exporters implementing Strategy pattern.</param>
     /// <param name="idempotencyService">Service for 24-hour request deduplication.</param>
     /// <param name="logger">Logger instance for handler operations.</param>
-    public GenerateReportHandler(IConfiguration configuration, IEnumerable<IReportExporter> exporters, IIdempotencyService idempotencyService, ILogger<GenerateReportHandler> logger)
+    public GenerateReportHandler(string connectionString, IEnumerable<IReportExporter> exporters, IIdempotencyService idempotencyService, ILogger<GenerateReportHandler> logger)
     {
-        _connectionString = configuration.GetConnectionString("Postgres")
-            ?? throw new InvalidOperationException("Connection string 'Postgres' not found.");
+        _connectionString = connectionString;
         _exporters = exporters;
         _idempotencyService = idempotencyService;
         _logger = logger;

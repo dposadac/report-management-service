@@ -42,6 +42,9 @@ builder.Services.AddScoped<IKanbanDbContext>(provider => provider.GetRequiredSer
 // Npgsql connection pooling for better performance and resource management (T013).
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
+// Register connection string for dependency injection in handlers
+builder.Services.AddSingleton(connectionString);
+
 builder.Services.AddSingleton<DatabaseMigrator>();
 
 // ---------------------------------------------------------------------------
