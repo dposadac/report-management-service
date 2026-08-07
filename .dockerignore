@@ -1,0 +1,22 @@
+**/bin/
+**/obj/
+# global.json fija el SDK 10 que necesita el archivo .slnx en local; dentro de la
+# imagen se compila el .csproj con el SDK 8, asi que no debe entrar.
+global.json
+**/.vs/
+**/.vscode/
+**/.idea/
+.git/
+.gitignore
+.env
+.env.*
+!.env.example
+**/*.user
+**/TestResults/
+coverage/
+specs/
+docs/
+.specify/
+.claude/
+README.md
+CLAUDE.md

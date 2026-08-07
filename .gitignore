@@ -1,0 +1,50 @@
+## Backend .NET
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+*.user
+*.suo
+*.userprefs
+*.dll
+*.pdb
+project.lock.json
+project.assets.json
+*.nuget.g.props
+*.nuget.g.targets
+*.nuget.dgspec.json
+
+## Secretos y configuracion local
+## El .env REAL nunca se versiona: solo .env.example (FR-015).
+.env
+.env.*
+!.env.example
+*.pfx
+*.key
+*.pem
+appsettings.Local.json
+secrets.json
+
+## IDE
+.vs/
+.vscode/
+.idea/
+*.sln.docstates
+
+## Resultados de pruebas y cobertura
+[Tt]est[Rr]esult*/
+coverage/
+*.coverage
+*.trx
+
+## Sistema operativo
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+
+.claude/
+.specify/
+.docs/
+.specs/

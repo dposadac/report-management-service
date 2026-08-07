@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <!--
+    Las pruebas referencian las tres bibliotecas pero NUNCA Kanban.Api
+    (research.md R-12): ningun proyecto debe depender del ejecutable.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kanban.Application\Kanban.Application.csproj" />
+    <ProjectReference Include="..\..\src\Kanban.Domain\Kanban.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Kanban.Infrastructure\Kanban.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

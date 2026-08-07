@@ -1,0 +1,127 @@
+root = true
+
+# Estilo de la solucion Flowboard (constitucion, Principio VIII).
+# Nomenclatura estandar de C#: PascalCase publico, camelCase local, prefijo `_`
+# en campos privados. El build falla ante cualquier violacion porque
+# Directory.Build.props activa TreatWarningsAsErrors.
+
+[*]
+charset = utf-8
+end_of_line = crlf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{json,yml,yaml}]
+indent_size = 2
+
+[*.{sql,md}]
+trim_trailing_whitespace = false
+
+[*.cs]
+max_line_length = 120
+
+# ---------------------------------------------------------------------------
+# Nomenclatura exigida por la constitucion
+# ---------------------------------------------------------------------------
+dotnet_naming_rule.private_fields_underscore.severity = error
+dotnet_naming_rule.private_fields_underscore.symbols = private_fields
+dotnet_naming_rule.private_fields_underscore.style = underscore_camel_case
+
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_fields.required_modifiers = readonly
+
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+
+dotnet_naming_rule.types_pascal_case.severity = error
+dotnet_naming_rule.types_pascal_case.symbols = types_and_members
+dotnet_naming_rule.types_pascal_case.style = pascal_case
+
+dotnet_naming_symbols.types_and_members.applicable_kinds = class,struct,interface,enum,property,method,event
+dotnet_naming_symbols.types_and_members.applicable_accessibilities = *
+
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+
+# IMPRESCINDIBLE: sin esta linea las reglas dotnet_naming_rule de arriba se
+# evaluan pero NO rompen el build, por mucho que declaren severity = error. El
+# diagnostico que las materializa es IDE1006 y hay que elevarlo aparte. Sin el,
+# la puerta de nomenclatura de la constitucion seria decorativa.
+dotnet_diagnostic.IDE1006.severity = error
+
+# ---------------------------------------------------------------------------
+# Exclusiones de StyleCop justificadas (research.md R-05).
+# Cada una se desactiva por un motivo concreto, no por comodidad.
+# ---------------------------------------------------------------------------
+
+# SA1633: exige cabecera de licencia en cada archivo. Este proyecto no la usa.
+dotnet_diagnostic.SA1633.severity = none
+
+# SA1309: prohibe el prefijo `_` en campos privados, que la constitucion EXIGE.
+# La regla contradice directamente al documento normativo.
+dotnet_diagnostic.SA1309.severity = none
+
+# SA1101: exige `this.` antes de cada miembro de instancia. Contradice el estilo
+# por defecto de .NET y de las plantillas `dotnet new`.
+dotnet_diagnostic.SA1101.severity = none
+
+# SA1200: exige los `using` dentro del namespace. Mismo motivo que SA1101.
+dotnet_diagnostic.SA1200.severity = none
+
+# SA1652 esta obsoleta y se sustituye por GenerateDocumentationFile en el csproj.
+dotnet_diagnostic.SA1652.severity = none
+
+# SA1600/SA1601/SA1602: documentacion XML obligatoria en TODO elemento. La
+# constitucion solo la exige en los Controllers (Principio VI), que quedan
+# cubiertos por CS1591 en Kanban.Application/Features.
+dotnet_diagnostic.SA1600.severity = none
+dotnet_diagnostic.SA1601.severity = none
+dotnet_diagnostic.SA1602.severity = none
+
+# SA1623: exige que la documentacion de una propiedad empiece por un texto
+# estandar CODIFICADO EN INGLES ("Gets ...", "Gets or sets ..."). Mismo motivo
+# que SA1642/SA1643: contradice el Principio IX.
+dotnet_diagnostic.SA1623.severity = none
+
+# SA1642/SA1643: exigen que la documentacion de constructores empiece por un texto
+# estandar CODIFICADO EN INGLES ("Initializes a new instance of the ... class").
+# Contradice el Principio IX, que manda documentacion en espanol. Se desactiva la
+# forma, no el fondo: los constructores siguen documentados.
+dotnet_diagnostic.SA1642.severity = none
+dotnet_diagnostic.SA1643.severity = none
+
+# SA1516: linea en blanco entre elementos. Ruido en records de una linea.
+dotnet_diagnostic.SA1516.severity = suggestion
+
+# SA1413: coma final obligatoria en inicializadores multilinea.
+dotnet_diagnostic.SA1413.severity = none
+
+# SA1503/SA1519: llaves obligatorias en bloques de una sentencia. Se prefiere
+# la guarda de una linea (`if (x is null) throw ...`) por legibilidad.
+dotnet_diagnostic.SA1503.severity = none
+dotnet_diagnostic.SA1519.severity = none
+
+# SA0001: el modo de documentacion XML se controla por proyecto.
+dotnet_diagnostic.SA0001.severity = none
+
+[tests/**/*.cs]
+# CS1591 (miembro publico sin comentario XML) no aplica a las pruebas: su
+# contrato es el nombre Gherkin, no un documento OpenAPI.
+dotnet_diagnostic.CS1591.severity = none
+
+# ---------------------------------------------------------------------------
+# Alcance de CS1591 dentro de Kanban.Application
+# ---------------------------------------------------------------------------
+# GenerateDocumentationFile esta activo en Kanban.Application porque los
+# Controllers de los slices viven ahi y el spec OpenAPI necesita su XML. El
+# efecto colateral es que CS1591 pasaria a exigir documentacion en TODO miembro
+# publico de la biblioteca, tambien en Behaviors/ y Contracts/, ampliando en
+# silencio una puerta que el Principio VI acota a los Controllers. Se restringe
+# aqui para que la exigencia siga cayendo unicamente sobre Features/.
+[src/Kanban.Application/Behaviors/*.cs]
+dotnet_diagnostic.CS1591.severity = none
+
+[src/Kanban.Application/Contracts/*.cs]
+dotnet_diagnostic.CS1591.severity = none

@@ -1,0 +1,321 @@
+HU-005: GENERACION DE REPORTES (PDF / EXCEL)
+
+HISTORIA DE USUARIO
+
+Como usuario autenticado de Flowboard,
+quiero generar y descargar un reporte del proyecto en formato Pdf o Excel,
+para poder compartir el estado y las tareas del proyecto fuera de la plataforma.
+
+SUPUESTOS Y DECISIONES (para eliminar toda ambiguedad de la peticion original)
+
+1. El campo "Id proyecto" se interpreta como una clave foranea (projectId) hacia la
+   tabla proyectos, ya creada en base de datos. El servidor valida su existencia
+   consultando la tabla real (el propio stored procedure lanza una excepcion si el
+   proyecto no existe, ver seccion de Stored Procedure mas abajo).
+2. El campo "TipoReporte" es un enum representado como entero en el contrato JSON:
+   0 = Pdf, 1 = Excel. El cliente envia el valor entero; el servidor rechaza cualquier
+   valor fuera de {0, 1}.
+3. Esta operacion se modela como POST /api/reports (no GET), porque generar un reporte
+   tiene un efecto secundario real y auditable: cada generacion inserta una fila en la
+   tabla reportes_generados. Una operacion con efecto secundario de escritura se modela
+   como creacion (POST), no como lectura pura (GET).
+4. La respuesta exitosa (200 OK) NO es un objeto JSON: es el archivo binario completo
+   (bytes crudos) con el Content-Type correspondiente al formato solicitado
+   (application/pdf o
+   application/vnd.openxmlformats-officedocument.excelprocessingml.document) y un
+   encabezado Content-Disposition: attachment con el nombre de archivo sugerido. Los
+   unicos casos donde la respuesta es JSON son los errores (400, 401, 404, 409), que
+   siguen el mismo formato estandar de error ya definido.
+5. La persistencia utiliza las tablas ya creadas en base de datos (Database First). El
+   acceso a datos para esta operacion especifica NO pasa por AppDbContext/LINQ, sino
+   por la invocacion directa de un stored procedure (sp_generar_reporte) via Npgsql,
+   segun se pidio explicitamente. Esta HU NO ejecuta ni genera ninguna migracion EF
+   Core.
+6. Una sola estructura de transferencia (ReporteProyectoDto) y una sola consulta (la
+   del stored procedure) alimentan ambos formatos de exportacion (Pdf y Excel),
+   siguiendo el patron Strategy: agregar un tercer formato en el futuro no debe requerir
+   modificar PdfReportExporter, ExcelReportExporter, ni el Handler existente (principio
+   Open/Closed de SOLID).
+7. El nombre de la ruta, el verbo HTTP y las propiedades JSON del request/error son en
+   ingles, siguiendo los mismos estandares OpenAPI ya aplicados en las HU anteriores.
+
+ESTANDAR DE NOMENCLATURA DE LA API (OPENAPI)
+
+- Idioma: la ruta, el cuerpo del request y el formato de error se nombran en ingles.
+- Recurso, no verbo: POST /api/reports (no /api/generateReport). El verbo HTTP ya
+  expresa la accion de creacion.
+- Propiedades JSON del request en camelCase: projectId, reportType.
+- Codigos de respuesta HTTP: 200 (reporte generado, cuerpo binario), 400 (validacion),
+  401 (sin autenticacion), 404 (proyecto inexistente), 409 (conflicto de
+  Idempotency-Key).
+- operationId del spec OpenAPI: generateReport. Como la respuesta 200 es binaria (no
+  JSON), el spec OpenAPI documenta su contenido con los dos media types posibles
+  (application/pdf y application/vnd.openxmlformats-officedocument.excelprocessingml.document)
+  segun el valor de reportType, en vez de un schema de objeto.
+
+IMPLEMENTACION POR CAPAS (VERTICAL SLICE: DOMAIN, APPLICATION/USECASE, INFRASTRUCTURE, API)
+
+Domain (Kanban.Domain)
+- No se agrega ninguna entidad nueva de dominio para esta HU; los datos del reporte
+  viajan como ReporteProyectoDto (Application), no como una entidad de persistencia.
+- El enum ReportType (Pdf = 0, Excel = 1) se define en Kanban.Application/Contracts, no
+  en Domain, porque es un concepto del contrato de la Api, no una regla de negocio del
+  dominio del tablero.
+
+Application / UseCase (el Handler de MediatR dentro del slice, en Kanban.Features)
+- GenerateReportHandler ES el caso de uso completo: invoca el stored procedure via
+  Npgsql (no via AppDbContext/LINQ, por instruccion explicita de esta HU), arma el
+  ReporteProyectoDto a partir del cursor devuelto, resuelve el IReportExporter correcto
+  (patron Strategy, inyectado como IEnumerable<IReportExporter>) y devuelve los bytes,
+  el content-type y el nombre de archivo.
+- El Handler NO decide el formato con un if/switch: delega esa decision al conjunto de
+  estrategias inyectadas, seleccionando la que coincide con reportType.
+- IMPORTANTE (regla tecnica de esta HU): el Handler invoca el stored procedure SIN abrir
+  una transaccion .NET (NpgsqlConnection.BeginTransaction) alrededor del CALL. El
+  stored procedure ejecuta su propio COMMIT/ROLLBACK internamente; envolverlo en una
+  transaccion externa ya abierta produce un error de Postgres.
+- El Handler NO contiene logica HTTP (Content-Type, Content-Disposition); eso lo arma
+  el Controller a partir de los datos que el Handler devuelve.
+
+Infrastructure (Kanban.Infrastructure)
+- PdfReportExporter : IReportExporter, usando QuestPDF (obligatorio segun el stack del
+  reto).
+- ExcelReportExporter : IReportExporter, usando la libreria elegida y declarada en el
+  README (ej. ClosedXML).
+- Ambos exportadores reciben el mismo ReporteProyectoDto y no acceden a la base de
+  datos directamente; solo transforman datos ya obtenidos en bytes del formato
+  correspondiente.
+- La invocacion al stored procedure (Npgsql puro, sin EF Core) vive dentro del propio
+  Handler para esta HU (no se crea un repositorio adicional), dado que es una
+  operacion de lectura+auditoria muy especifica y no reutilizada por otros slices.
+
+Api (el Controller del slice, dentro de Kanban.Features)
+- GenerateReportController traduce el request HTTP al GenerateReportCommand, llama
+  IMediator.Send(), y con el resultado arma un File() result con el Content-Type,
+  Content-Disposition y bytes devueltos por el Handler. Ningun Controller contiene
+  logica de generacion de reportes ni accede a Npgsql directamente.
+
+STORED PROCEDURE (sp_generar_reporte)
+
+- Es un PROCEDURE (no una FUNCTION), porque necesita ejecutar COMMIT y ROLLBACK
+  explicitos, algo que Postgres solo permite en un procedimiento invocado a nivel
+  superior (autocommit), no dentro de una transaccion ya abierta por el cliente.
+- Parametros: p_proyecto_id (uuid), p_tipo_reporte (smallint, 0=Pdf/1=Excel), p_cursor
+  (refcursor INOUT, con WITH HOLD para sobrevivir al COMMIT interno).
+- Comportamiento: valida que el proyecto exista y que el tipo de reporte sea 0 o 1; si
+  falla, ejecuta ROLLBACK y relanza la excepcion. Si todo es valido, inserta una fila
+  de auditoria en reportes_generados, abre el cursor con la consulta unica que trae el
+  proyecto, su estado y sus tareas (con columna, responsable y prioridad), y ejecuta
+  COMMIT. Cualquier excepcion no anticipada tambien dispara ROLLBACK antes de
+  relanzarse (bloque EXCEPTION WHEN OTHERS).
+- El cliente (Handler) hace CALL, luego FETCH ALL FROM el cursor, y finalmente CLOSE
+  del cursor, todo dentro de la misma conexion.
+
+FLUJO DEL PATRON STRATEGY (GENERACION PDF / EXCEL)
+
+                                    ┌──> Generador PDF (ej. QuestPDF)  ───> .pdf
+[ Datos / App ] ──(ReporteProyectoDto)──┤
+                                    └──> Generador Excel (ClosedXML)      ───> .xlsx
+
+- [ Datos / App ]: GenerateReportHandler obtiene la unica ReporteProyectoDto (via
+  sp_generar_reporte) y la entrega, sin transformarla, al exportador que corresponda.
+- El Handler no decide el formato con un if/switch: selecciona la estrategia
+  (IReportExporter) cuyo ReportType coincide con el reportType solicitado, dentro del
+  conjunto de estrategias inyectadas por DI.
+- Generador PDF (QuestPDF) y Generador Excel (ClosedXML) reciben exactamente la misma
+  ReporteProyectoDto; ninguno conoce al otro ni depende de el.
+- Agregar un tercer generador (ej. Csv) es una tercera rama nueva desde el mismo punto
+  ([ Datos / App ]), implementando IReportExporter, sin tocar las dos ramas existentes.
+
+CONTRATO DE DATOS (request de POST /api/reports)
+
+Campo       | Tipo    | Obligatorio | Reglas
+----------- | ------- | ----------- | -------------------------------------------------
+projectId   | uuid    | si          | debe existir como fila en la tabla proyectos (BD)
+reportType  | integer | si          | 0 (Pdf) o 1 (Excel); cualquier otro valor es invalido
+
+RESPUESTA (200 OK, exitosa)
+
+- Cuerpo: bytes crudos del archivo (no JSON).
+- Encabezados de respuesta:
+  Content-Type: application/pdf (si reportType=0) o
+                application/vnd.openxmlformats-officedocument.excelprocessingml.document
+                (si reportType=1)
+  Content-Disposition: attachment; filename="reporte-proyecto-{projectId}.pdf" (o .xlsx)
+
+ENDPOINT
+
+1. POST /api/reports -> genera y devuelve el archivo del reporte del proyecto
+
+Requiere un JWT valido en el encabezado Authorization: Bearer {token}. Sin token
+valido, la respuesta es 401 Unauthorized.
+
+FORMATO ESTANDAR DE ERROR (aplica a 400, 401, 404 y 409; el 200 exitoso NO usa este
+formato, ya que su cuerpo es binario)
+
+{
+  "status": 404,
+  "error": "NotFound",
+  "message": "No se encontro el proyecto solicitado."
+}
+
+EJEMPLOS DE REQUEST Y RESPONSE
+
+1) POST /api/reports (reporte en Pdf)
+
+Encabezados requeridos:
+  Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+  Idempotency-Key: c3d4e5f6-3333-4444-5555-666677778899
+  Content-Type: application/json
+
+Request body:
+{
+  "projectId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "reportType": 0
+}
+
+Response 200 OK:
+  Content-Type: application/pdf
+  Content-Disposition: attachment; filename="reporte-proyecto-3fa85f64-5717-4562-b3fc-2c963f66afa6.pdf"
+  [bytes del archivo PDF]
+
+2) POST /api/reports (reporte en Excel)
+
+Request body:
+{
+  "projectId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "reportType": 1
+}
+
+Response 200 OK:
+  Content-Type: application/vnd.openxmlformats-officedocument.excelprocessingml.document
+  Content-Disposition: attachment; filename="reporte-proyecto-3fa85f64-5717-4562-b3fc-2c963f66afa6.xlsx"
+  [bytes del archivo Excel]
+
+Response 400 Bad Request (reportType invalido):
+{
+  "status": 400,
+  "error": "ValidationError",
+  "message": "El tipo de reporte enviado no es valido. Debe ser 0 (Pdf) o 1 (Excel)."
+}
+
+Response 404 Not Found (proyecto inexistente):
+{
+  "status": 404,
+  "error": "NotFound",
+  "message": "No se encontro el proyecto solicitado."
+}
+
+Response 409 Conflict (Idempotency-Key reutilizada con datos distintos):
+{
+  "status": 409,
+  "error": "Conflict",
+  "message": "La Idempotency-Key ya fue utilizada previamente con datos diferentes."
+}
+
+IDEMPOTENCIA
+
+- POST /api/reports requiere un encabezado Idempotency-Key. Si el servidor recibe una
+  peticion con una Idempotency-Key ya procesada exitosamente en las ultimas 24 horas
+  para el mismo projectId y reportType, devuelve el mismo archivo binario ya generado
+  (sin volver a invocar el stored procedure ni insertar una segunda fila de auditoria).
+  Si la Idempotency-Key es nueva, procesa la generacion normalmente.
+- Si llega una Idempotency-Key ya usada pero con projectId o reportType distintos al
+  original, el servidor responde 409 Conflict.
+
+ESCENARIOS (formato Gherkin, en espanol para la especificacion; los nombres de prueba en
+codigo se traducen a ingles siguiendo la constitucion)
+
+Escenario: Generar un reporte Pdf de un proyecto existente
+  Dado que el usuario tiene un token JWT valido
+  Y el proyecto existe con al menos una tarea
+  Cuando realiza POST /api/reports con projectId valido y reportType=0
+  Entonces el servidor responde 200 OK
+  Y el Content-Type de la respuesta es application/pdf
+  Y el cuerpo de la respuesta son los bytes de un archivo PDF valido
+  Y se inserta una fila nueva en reportes_generados con tipo_reporte=0
+
+Escenario: Generar un reporte Excel de un proyecto existente
+  Dado que el usuario tiene un token JWT valido
+  Y el proyecto existe con al menos una tarea
+  Cuando realiza POST /api/reports con projectId valido y reportType=1
+  Entonces el servidor responde 200 OK
+  Y el Content-Type de la respuesta es
+    application/vnd.openxmlformats-officedocument.excelprocessingml.document
+  Y el cuerpo de la respuesta son los bytes de un archivo Excel valido
+  Y se inserta una fila nueva en reportes_generados con tipo_reporte=1
+
+Escenario: Generar un reporte de un proyecto que no existe
+  Dado que el usuario tiene un token JWT valido
+  Cuando realiza POST /api/reports con un projectId que no existe en la tabla proyectos
+  Entonces el stored procedure ejecuta ROLLBACK internamente
+  Y el servidor responde 404 Not Found
+  Y no se inserta ninguna fila en reportes_generados
+
+Escenario: Generar un reporte con un reportType invalido
+  Dado que el usuario tiene un token JWT valido
+  Cuando realiza POST /api/reports con reportType=2
+  Entonces el servidor responde 400 Bad Request
+  Y no se invoca el stored procedure con un tipo de reporte fuera de {0, 1}
+
+Escenario: Repetir la generacion con la misma Idempotency-Key
+  Dado que ya se genero un reporte con la Idempotency-Key "rep-abc-123"
+  Cuando el cliente repite POST /api/reports con la misma Idempotency-Key y el mismo
+       cuerpo
+  Entonces el servidor responde 200 OK con el mismo archivo ya generado
+  Y no se inserta una segunda fila en reportes_generados
+
+Escenario: Peticion sin token de autenticacion
+  Dado que el usuario no envia el encabezado Authorization
+  Cuando realiza POST /api/reports
+  Entonces el servidor responde 401 Unauthorized
+
+CRITERIOS DE ACEPTACION
+
+- [ ] POST /api/reports genera y devuelve un archivo Pdf valido cuando reportType=0.
+- [ ] POST /api/reports genera y devuelve un archivo Excel valido cuando reportType=1.
+- [ ] Ambos formatos se generan a partir de la MISMA ReporteProyectoDto y la MISMA
+      consulta (la del stored procedure); ninguno de los dos exportadores ejecuta su
+      propia consulta a la base de datos.
+- [ ] Agregar un tercer formato de exportacion (ej. Csv) no requiere modificar
+      PdfReportExporter, ExcelReportExporter ni GenerateReportHandler (verificable
+      agregando una implementacion de prueba de IReportExporter sin tocar las
+      existentes).
+- [ ] sp_generar_reporte esta implementado como PROCEDURE (no FUNCTION), ejecuta
+      COMMIT tras insertar la fila de auditoria, y ejecuta ROLLBACK ante cualquier
+      error (proyecto inexistente, tipo de reporte invalido, o cualquier excepcion no
+      anticipada).
+- [ ] El Handler invoca el stored procedure sin abrir una transaccion .NET alrededor
+      del CALL.
+- [ ] Cada generacion exitosa inserta exactamente una fila en reportes_generados; un
+      intento fallido (proyecto inexistente) no inserta ninguna fila.
+- [ ] POST /api/reports exige el encabezado Idempotency-Key; repetirla con el mismo
+      cuerpo devuelve el mismo archivo sin generar una segunda fila de auditoria;
+      repetirla con un cuerpo distinto responde 409 Conflict.
+- [ ] El endpoint exige JWT valido; sin token responde 401.
+- [ ] Toda respuesta de error (400, 401, 404, 409) sigue el formato estandar JSON ya
+      definido; la respuesta 200 exitosa es exclusivamente el cuerpo binario del
+      archivo, con Content-Type y Content-Disposition correctos.
+- [ ] El spec OpenAPI generado documenta ambos media types posibles de la respuesta
+      200 (application/pdf y el de Excel).
+- [ ] Existen pruebas automatizadas (formato TDD + Gherkin + AAA de la constitucion)
+      que cubren, como minimo: generacion exitosa en Pdf, generacion exitosa en Excel,
+      rechazo de un reportType invalido, y que un proyecto inexistente no inserta fila
+      de auditoria (verificando el rollback).
+
+ENTREGABLE ESPERADO DE ESTE PROMPT
+
+1. El checklist TODO de esta HU (formato definido en la constitucion activa), antes de
+   escribir cualquier codigo.
+2. El script SQL del stored procedure y de la tabla de auditoria (ya provistos junto a
+   esta HU).
+3. La implementacion del endpoint, el patron Strategy (IReportExporter,
+   PdfReportExporter, ExcelReportExporter) y el Handler que invoca el stored procedure.
+4. Las pruebas automatizadas que cubren los escenarios criticos listados arriba.
+5. Al finalizar cada hito, el titulo y descripcion de commit sugeridos (Conventional
+   Commits), sin ejecutar ningun comando git (regla de la constitucion).
+
+Si algun escenario o criterio de aceptacion resulta inviable por una restriccion
+tecnica real, documentalo explicitamente en el spec en vez de omitirlo u obviarlo. En
+particular, confirma la decision de Excel vs Excel senalada al inicio de este documento
+antes de dar esta HU por definitiva.

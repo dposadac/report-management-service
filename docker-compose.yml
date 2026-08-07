@@ -1,0 +1,65 @@
+# =============================================================================
+# Entorno de evaluacion de Flowboard: PostgreSQL + Api.
+#
+# Uso:  cp .env.example .env  &&  docker compose up --build
+#
+# Los scripts de db/scripts/ NO se aplican aqui con psql: viajan embebidos en
+# Kanban.Infrastructure y los aplica DbUp al arrancar la Api, en orden estricto y
+# de forma idempotente (research.md R-09, tension C-6 del plan). Asi los scripts
+# nuevos de HUs futuras tambien se aplican sobre un volumen ya existente, cosa
+# que docker-entrypoint-initdb.d no haria.
+# =============================================================================
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: flowboard-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      # El contexto es la raiz del repositorio: el Dockerfile necesita
+      # Directory.Packages.props, Directory.Build.props y db/scripts/.
+      context: .
+      dockerfile: src/Kanban.Api/Dockerfile
+    container_name: flowboard-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Development a proposito: es lo que expone /swagger para que el evaluador
+      # pruebe el login sin cliente propio. Un despliegue real usaria Production,
+      # donde la MISMA condicion de Program.cs deja Swagger fuera (research.md R-10).
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT}
+      ASPNETCORE_HTTP_PORTS: 8080
+
+      # El doble guion bajo es como ASP.NET Core mapea variables de entorno a
+      # claves de configuracion anidadas.
+      ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      Jwt__Secret: ${JWT_SECRET}
+      Jwt__Issuer: ${JWT_ISSUER}
+      Jwt__Audience: ${JWT_AUDIENCE}
+      Jwt__LifetimeMinutes: ${JWT_LIFETIME_MINUTES}
+      PasswordHashing__Pepper: ${PASSWORD_PEPPER}
+      PasswordHashing__WorkFactor: ${PASSWORD_WORK_FACTOR}
+      Performance__SlowRequestThresholdMs: ${SLOW_REQUEST_THRESHOLD_MS}
+    ports:
+      - "${API_PORT}:8080"
+
+volumes:
+  postgres-data:
