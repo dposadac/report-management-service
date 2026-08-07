@@ -5,13 +5,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Kanban.Infrastructure.Persistence;
 
 /// <summary>
-/// Contexto de EF Core escrito A MANO contra el esquema que crean los scripts de
-/// <c>db/scripts/</c> (Principio IV). No se regenera por scaffolding: si el esquema cambia, cambia
-/// primero el script y despues este mapeo, nunca al reves.
-/// <para>
-/// Implementa <see cref="IKanbanDbContext"/>, que es como lo ven los Handlers de los slices: ellos
-/// viven en <c>Kanban.Application</c> y no pueden referenciar a esta biblioteca.
-/// </para>
+/// EF Core context for database operations. Manually written against schema created by db/scripts/.
+/// Configurations use explicit HasColumnName() to avoid automatic naming conventions.
 /// </summary>
 public sealed class KanbanDbContext : DbContext, IKanbanDbContext
 {
@@ -20,7 +15,13 @@ public sealed class KanbanDbContext : DbContext, IKanbanDbContext
     {
     }
 
-    public DbSet<Usuario> Usuarios => Set<Usuario>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Project> Projects => Set<Project>();
+    public DbSet<Kanban.Domain.Entities.Assignment> Tasks => Set<Kanban.Domain.Entities.Assignment>();
+    public DbSet<Column> Columns => Set<Column>();
+    public DbSet<Status> Statuses => Set<Status>();
+    public DbSet<Priority> Priorities => Set<Priority>();
+    public DbSet<UserProject> UserProjects => Set<UserProject>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

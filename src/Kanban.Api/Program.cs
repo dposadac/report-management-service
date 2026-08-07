@@ -1,27 +1,15 @@
-using System.Reflection;
-using System.Text;
 using FluentValidation;
 using Kanban.Api;
 using Kanban.Application.Behaviors;
 using Kanban.Application.Contracts;
 using Kanban.Application.Features.Reports.GenerateReport;
-using Kanban.Infrastructure.Auth;
 using Kanban.Infrastructure.Persistence;
 using Kanban.Infrastructure.Reports;
-using MediatR;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ---------------------------------------------------------------------------
-// Configuracion tipada. Los valores sensibles llegan por variable de entorno.
-// ---------------------------------------------------------------------------
-builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
-builder.Services.Configure<PasswordHashingOptions>(
-    builder.Configuration.GetSection(PasswordHashingOptions.SectionName));
 builder.Services.Configure<PerformanceOptions>(
     builder.Configuration.GetSection(PerformanceOptions.SectionName));
 
@@ -29,43 +17,20 @@ var connectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? throw new InvalidOperationException(
         "Falta la cadena de conexion 'Postgres'. Definala con ConnectionStrings__Postgres.");
 
-// ---------------------------------------------------------------------------
-// Persistencia. El esquema NO lo crea EF Core: lo crean los scripts de db/scripts/
-// aplicados por DatabaseMigrator (Principio IV).
-// ---------------------------------------------------------------------------
-builder.Services.AddDbContext<KanbanDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddDbContext<KanbanDbContext>((provider, options) =>
+{
+    options.UseNpgsql(connectionString);
+});
 
-// Los Handlers viven en Kanban.Application y no ven el tipo concreto: solo IKanbanDbContext.
-// Se resuelve al MISMO scope que el DbContext registrado arriba, no a una instancia aparte.
 builder.Services.AddScoped<IKanbanDbContext>(provider => provider.GetRequiredService<KanbanDbContext>());
 
-// Npgsql connection pooling for better performance and resource management (T013).
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
-builder.Services.AddSingleton<DatabaseMigrator>();
-
-// ---------------------------------------------------------------------------
-// Servicios externos del slice, siempre tras interfaz para poder mockearlos.
-// ---------------------------------------------------------------------------
-builder.Services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
-builder.Services.AddSingleton<ITokenGenerator, JwtTokenGenerator>();
-builder.Services.AddSingleton<IConnectionProvider>(new PostgresConnectionProvider(connectionString));
-
-// Report exporters (Strategy pattern for report generation - T012).
-// These are implemented in Kanban.Infrastructure.Reports and injected as IEnumerable<IReportExporter>.
 builder.Services.AddScoped<IReportExporter, PdfReportExporter>();
 builder.Services.AddScoped<IReportExporter, ExcelReportExporter>();
 
-// Idempotency service for 24-hour request deduplication (T028).
 builder.Services.AddSingleton<IIdempotencyService, InMemoryIdempotencyService>();
 
-// TODO: Replace with actual implementations using QuestPDF and ClosedXML
-
-// ---------------------------------------------------------------------------
-// CQRS. Los tres Behaviors se registran ANTES que cualquier Handler y en este
-// orden: Logging envuelve a Performance, que envuelve a Validation, que es el
-// ultimo filtro antes del Handler (Principio II).
-// ---------------------------------------------------------------------------
 var applicationAssembly = typeof(GenerateReportCommand).Assembly;
 
 builder.Services.AddMediatR(configuration =>
@@ -77,65 +42,21 @@ builder.Services.AddMediatR(configuration =>
 });
 
 builder.Services.AddValidatorsFromAssembly(applicationAssembly);
-
-// ---------------------------------------------------------------------------
-// HTTP. Kanban.Api NO tiene Controllers propios: todos viven en sus slices
-// dentro de Kanban.Application/Features, y este registro es lo que los hace descubribles.
-// ---------------------------------------------------------------------------
 builder.Services.AddControllers().AddApplicationPart(applicationAssembly);
-
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddProblemDetails();
 
-// ---------------------------------------------------------------------------
-// CORS permisivo (Principio VII): frontend y backend corren en hosts y puertos
-// distintos bajo docker-compose. El README documenta que es intencional para la
-// evaluacion y que en produccion se restringiria con WithOrigins explicito.
-// AllowAnyOrigin es INCOMPATIBLE con AllowCredentials: si el cliente SignalR del
-// frontend exige credenciales, hay que cambiar a WithOrigins (research.md R-07).
-// ---------------------------------------------------------------------------
 const string PermissiveCors = "flowboard-permissive";
 
 builder.Services.AddCors(options => options.AddPolicy(
     PermissiveCors,
     policy => policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader()));
 
-// ---------------------------------------------------------------------------
-// Autenticacion JWT para validar Bearer tokens en endpoints [Authorize].
-// ---------------------------------------------------------------------------
-var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
-var jwtSecret = jwtSection["Secret"] ?? string.Empty;
-
-if (Encoding.UTF8.GetByteCount(jwtSecret) < JwtOptions.MinimumSecretBytes)
-{
-    throw new InvalidOperationException(
-        $"El secreto JWT es demasiado corto (minimo {JwtOptions.MinimumSecretBytes} bytes). " +
-        "Definalo con Jwt__Secret. La Api no arranca con una clave debil.");
-}
-
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            ValidIssuer = jwtSection["Issuer"],
-            ValidAudience = jwtSection["Audience"],
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
-            ClockSkew = TimeSpan.FromSeconds(30)
-        };
-    });
+builder.Services.AddAuthentication("Bearer")
+    .AddScheme<BearerAuthenticationSchemeOptions, BearerAuthenticationHandler>("Bearer", null);
 
 builder.Services.AddAuthorization();
 
-// ---------------------------------------------------------------------------
-// OpenAPI. Solo se registra el generador; la exposicion de /swagger queda
-// restringida a desarrollo mas abajo (Principio VI).
-// ---------------------------------------------------------------------------
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -171,9 +92,6 @@ builder.Services.AddSwaggerGen(options =>
         }
     });
 
-    // Swashbuckle busca por defecto el XML del ensamblado DE ENTRADA (Kanban.Api), pero todos los
-    // Controllers viven en Kanban.Application: sin esta linea el contrato saldria sin
-    // descripciones, en silencio (research.md R-06).
     var applicationXml = Path.Combine(AppContext.BaseDirectory, $"{applicationAssembly.GetName().Name}.xml");
 
     if (File.Exists(applicationXml))
@@ -183,17 +101,6 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 var app = builder.Build();
-
-// ---------------------------------------------------------------------------
-// Esquema al dia ANTES de aceptar peticiones. Si el runner falla, la excepcion
-// aborta el arranque: la Api nunca sirve contra un esquema incompleto
-// (tension C-6, registrada en Complexity Tracking del plan).
-// ---------------------------------------------------------------------------
-using (var scope = app.Services.CreateScope())
-{
-    var migrator = scope.ServiceProvider.GetRequiredService<DatabaseMigrator>();
-    await migrator.ApplyAsync(connectionString);
-}
 
 app.UseExceptionHandler();
 app.UseCors(PermissiveCors);
@@ -211,10 +118,6 @@ app.MapControllers();
 
 await app.RunAsync();
 
-/// <summary>
-/// Punto de entrada de la Api. Declarado explicitamente para que el ensamblado tenga un tipo
-/// publico estable al que referirse desde herramientas de diagnostico.
-/// </summary>
 public partial class Program
 {
 }

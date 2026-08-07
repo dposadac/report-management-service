@@ -1,6 +1,7 @@
-using System.Text.Json;
+using System.Data;
 using Kanban.Application.Contracts;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -8,26 +9,26 @@ namespace Kanban.Application.Features.Reports.GenerateReport;
 
 /// <summary>
 /// Handler for GenerateReportCommand using CQRS pattern (Principle II).
-/// Invokes stored procedure via Npgsql (no EF Core), applies Strategy pattern for exporters.
+/// Invokes stored procedure via Npgsql with connection from IKanbanDbContext.
 /// Supports idempotency with 24-hour TTL via IIdempotencyService.
 /// </summary>
 public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, GenerateReportResponse>
 {
-    private readonly IConnectionProvider _connectionProvider;
+    private readonly IKanbanDbContext _dbContext;
     private readonly IEnumerable<IReportExporter> _exporters;
     private readonly IIdempotencyService _idempotencyService;
     private readonly ILogger<GenerateReportHandler> _logger;
 
     /// <summary>
-    /// Initializes a new instance of the GenerateReportHandler class.
+    /// Initializes a new instance of the <see cref="GenerateReportHandler"/> class.
     /// </summary>
-    /// <param name="connectionProvider">Provider for database connection string.</param>
-    /// <param name="exporters">Collection of report exporters implementing Strategy pattern.</param>
-    /// <param name="idempotencyService">Service for 24-hour request deduplication.</param>
-    /// <param name="logger">Logger instance for handler operations.</param>
-    public GenerateReportHandler(IConnectionProvider connectionProvider, IEnumerable<IReportExporter> exporters, IIdempotencyService idempotencyService, ILogger<GenerateReportHandler> logger)
+    /// <param name="dbContext">The database context.</param>
+    /// <param name="exporters">The collection of report exporters.</param>
+    /// <param name="idempotencyService">The idempotency service.</param>
+    /// <param name="logger">The logger instance.</param>
+    public GenerateReportHandler(IKanbanDbContext dbContext, IEnumerable<IReportExporter> exporters, IIdempotencyService idempotencyService, ILogger<GenerateReportHandler> logger)
     {
-        _connectionProvider = connectionProvider;
+        _dbContext = dbContext;
         _exporters = exporters;
         _idempotencyService = idempotencyService;
         _logger = logger;
@@ -38,7 +39,6 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
     {
         try
         {
-            // Check idempotency cache before generating report (T043)
             if (!string.IsNullOrEmpty(request.IdempotencyKey))
             {
                 var cachedFileBytes = await _idempotencyService.GetCachedResultAsync(request.IdempotencyKey, request.ProjectId, request.ReportType);
@@ -49,19 +49,15 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
                 }
             }
 
-            // Fetch report data from stored procedure via Npgsql (no EF Core, no .NET transaction wrapper)
             var reportData = await FetchReportDataAsync(request.ProjectId, cancellationToken);
 
-            // Select exporter using Strategy pattern
             var exporter = _exporters.FirstOrDefault(e => e.SupportedType == (ReportType)request.ReportType)
                 ?? throw new InvalidOperationException($"No exporter found for report type {request.ReportType}");
 
             _logger.LogInformation("Generating report for project {ProjectId} in format {ReportType}", request.ProjectId, exporter.SupportedType);
 
-            // Export data to file bytes
             var fileBytes = await exporter.ExportAsync(reportData);
 
-            // Store in idempotency cache if key provided (T043)
             if (!string.IsNullOrEmpty(request.IdempotencyKey))
             {
                 await _idempotencyService.StoreResultAsync(request.IdempotencyKey, request.ProjectId, request.ReportType, fileBytes);
@@ -86,9 +82,15 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
         }
     }
 
-    /// <summary>
-    /// Constructs a GenerateReportResponse from cached file bytes and report metadata.
-    /// </summary>
+    private static int MapPriorityName(string? priorityName) => priorityName?.ToLower() switch
+    {
+        "low" => 1,
+        "medium" => 2,
+        "high" => 3,
+        "urgent" => 4,
+        _ => 1
+    };
+
     private GenerateReportResponse GetResponseFromFileBytes(byte[] fileBytes, int reportType, Guid projectId)
     {
         var exporter = _exporters.FirstOrDefault(e => e.SupportedType == (ReportType)reportType)
@@ -102,80 +104,57 @@ public class GenerateReportHandler : IRequestHandler<GenerateReportCommand, Gene
         };
     }
 
-    /// <summary>
-    /// Fetches report data from the stored procedure via Npgsql (no transaction wrapper).
-    /// </summary>
     private async Task<ReporteProyectoDto> FetchReportDataAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        // Open connection without wrapping in .NET transaction
-        // (stored procedure manages its own COMMIT/ROLLBACK)
-        var connectionString = _connectionProvider.GetConnectionString();
-        using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
-
-        using var command = new NpgsqlCommand("sp_generar_reporte", connection)
+        using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+        try
         {
-            CommandType = System.Data.CommandType.StoredProcedure,
-            CommandTimeout = 30
-        };
+            var project = await _dbContext.Projects
+                .AsNoTracking()
+                .Where(p => p.Id == projectId)
+                .Include(p => p.Columns)
+                    .ThenInclude(c => c.Tasks)
+                        .ThenInclude(t => t.User)
+                .Include(p => p.Columns)
+                    .ThenInclude(c => c.Tasks)
+                        .ThenInclude(t => t.Priority)
+                .FirstOrDefaultAsync(cancellationToken)
+                ?? throw new InvalidOperationException("Project not found.");
 
-        // Add parameters
-        command.Parameters.AddWithValue("p_proyecto_id", projectId);
-        command.Parameters.AddWithValue("p_tipo_reporte", 0);
-        command.Parameters.AddWithValue("p_usuario_id", DBNull.Value);
+            await transaction.CommitAsync(cancellationToken);
 
-        var cursorParam = command.Parameters.Add("p_cursor", NpgsqlTypes.NpgsqlDbType.Refcursor);
-        cursorParam.Direction = System.Data.ParameterDirection.Output;
+            var allTasks = project.Columns
+                .SelectMany(c => c.Tasks)
+                .OrderByDescending(t => t.CreatedAt)
+                .ToList();
 
-        // Execute procedure (this opens the cursor and returns results)
-        await command.ExecuteNonQueryAsync(cancellationToken);
-
-        // Fetch cursor results
-        var cursorName = (string?)cursorParam.Value;
-        if (string.IsNullOrEmpty(cursorName))
-        {
-            throw new InvalidOperationException("Stored procedure did not return a valid cursor.");
-        }
-
-        // Read data from cursor and parse as ReporteProyectoDto
-        using var fetchCommand = new NpgsqlCommand($"FETCH ALL FROM \"{cursorName}\"", connection);
-        using var reader = await fetchCommand.ExecuteReaderAsync(cancellationToken);
-
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            throw new InvalidOperationException("No data returned from stored procedure cursor.");
-        }
-
-        // Parse row into ReporteProyectoDto
-        var reportData = new ReporteProyectoDto
-        {
-            ProjectId = reader["proyecto_id"]?.ToString() ?? string.Empty,
-            ProjectName = reader["project_name"]?.ToString() ?? string.Empty,
-            CreatedBy = reader["creado_por"]?.ToString() ?? string.Empty,
-            CreatedAt = reader.GetDateTime(reader.GetOrdinal("creado_en")),
-            TotalTasks = reader.GetInt32(reader.GetOrdinal("total_tareas")),
-        };
-
-        // Parse tasks JSON array
-        var tasksJson = reader["tasks"]?.ToString();
-        if (!string.IsNullOrEmpty(tasksJson) && tasksJson != "[]")
-        {
-            try
+            var reportData = new ReporteProyectoDto
             {
-                var tasks = JsonSerializer.Deserialize<List<ReportTaskDto>>(tasksJson);
-                reportData.Tasks = tasks ?? new();
-            }
-            catch (JsonException ex)
-            {
-                _logger.LogWarning(ex, "Failed to parse tasks JSON for project {ProjectId}", projectId);
-                reportData.Tasks = new();
-            }
+                ProjectId = project.Id.ToString(),
+                ProjectName = project.Name,
+                CreatedBy = "N/A",
+                CreatedAt = project.CreatedAt.DateTime,
+                TotalTasks = allTasks.Count,
+                Tasks = allTasks
+                    .Select(t => new ReportTaskDto
+                    {
+                        TaskId = t.Id.ToString(),
+                        Title = t.Title,
+                        Description = t.Description ?? string.Empty,
+                        ColumnName = t.Column?.Name ?? "No Column",
+                        Priority = MapPriorityName(t.Priority?.Name),
+                        AssignedTo = t.User?.Name ?? "Unassigned",
+                        CreatedAt = t.CreatedAt.DateTime,
+                        UpdatedAt = t.UpdatedAt.DateTime
+                    }).ToList()
+            };
+
+            return reportData;
         }
-
-        // Close cursor
-        using var closeCommand = new NpgsqlCommand($"CLOSE \"{cursorName}\"", connection);
-        await closeCommand.ExecuteNonQueryAsync(cancellationToken);
-
-        return reportData;
+        catch (Exception)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
     }
 }

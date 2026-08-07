@@ -1,30 +1,59 @@
 using Kanban.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace Kanban.Application.Contracts;
 
 /// <summary>
-/// Acceso a datos compartido visto desde los slices.
-/// <para>
-/// El Principio I permite inyectar el <c>DbContext</c> directamente en el Handler, pero desde que
-/// los slices viven dentro de <c>Kanban.Application</c> hacerlo con el tipo concreto exigiria que
-/// esta biblioteca referenciara a <c>Kanban.Infrastructure</c>, que ya la referencia a ella: una
-/// referencia circular que .NET rechaza. Esta interfaz invierte esa dependencia sin cambiar el
-/// modelo de uso — la implementa el propio <c>KanbanDbContext</c>, de modo que el Handler sigue
-/// consultando <c>DbSet</c> con LINQ y las pruebas siguen usando el proveedor InMemory.
-/// </para>
+/// Data access interface used by application slices.
+/// Defines abstraction to avoid circular references between Application and Infrastructure layers.
 /// </summary>
 public interface IKanbanDbContext
 {
     /// <summary>
-    /// Obtiene los usuarios registrados, mapeados contra la tabla <c>usuarios</c>.
+    /// User entities mapped to the usuarios table.
     /// </summary>
-    DbSet<Usuario> Usuarios { get; }
+    DbSet<User> Users { get; }
 
     /// <summary>
-    /// Persiste los cambios pendientes del contexto.
+    /// Project entities mapped to the proyectos table.
     /// </summary>
-    /// <param name="cancellationToken">Token de cancelacion.</param>
-    /// <returns>Numero de filas afectadas.</returns>
+    DbSet<Project> Projects { get; }
+
+    /// <summary>
+    /// Task entities mapped to the tareas table.
+    /// </summary>
+    DbSet<Kanban.Domain.Entities.Assignment> Tasks { get; }
+
+    /// <summary>
+    /// Column entities mapped to the columnas table.
+    /// </summary>
+    DbSet<Column> Columns { get; }
+
+    /// <summary>
+    /// Status entities mapped to the estados table.
+    /// </summary>
+    DbSet<Status> Statuses { get; }
+
+    /// <summary>
+    /// Priority entities mapped to the prioridades table.
+    /// </summary>
+    DbSet<Priority> Priorities { get; }
+
+    /// <summary>
+    /// UserProject join entities mapped to the usuarios_proyectos table.
+    /// </summary>
+    DbSet<UserProject> UserProjects { get; }
+
+    /// <summary>
+    /// Database access for raw SQL and transaction management.
+    /// </summary>
+    DatabaseFacade Database { get; }
+
+    /// <summary>
+    /// Persist pending changes to the database.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Number of affected rows.</returns>
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }
